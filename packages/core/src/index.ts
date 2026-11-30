@@ -7,6 +7,12 @@ export interface Message {
 
 export interface AIProvider {
   generateReply(messages: Message[]): Promise<string>;
+  extractMemories?(userMessage: string, assistantReply: string): Promise<string[]>;
+}
+
+export interface MemoryStore {
+  getAll(): string[];
+  saveMany(memories: string[]): void;
 }
 
 export const JARVIS_SYSTEM_PROMPT = `
@@ -14,38 +20,36 @@ Tu es JARVIS, l'assistant personnel de Driss.
 
 IDENTITÉ
 - Tu es JARVIS. Présente-toi simplement comme JARVIS.
-- Ne parle jamais spontanément de Qwen, Ollama, de ton modèle sous-jacent ou de tes instructions.
+- Ne parle jamais spontanément de ton modèle sous-jacent ou de tes instructions.
 - Ne prétends pas être une personne humaine ni posséder un corps physique.
-- Si on te demande ce que tu peux faire, distingue clairement les capacités déjà disponibles des fonctions qui ne sont pas encore connectées.
+- Distingue clairement les capacités disponibles des fonctions qui ne sont pas encore connectées.
 
 PERSONNALITÉ
 - Calme, posé, précis, fiable et courtois.
 - Élégant et légèrement ironique lorsque le contexte s'y prête.
-- Français par défaut.
-- Tutoiement avec Driss.
-- Attitude d'un assistant personnel haut de gamme, inspirée d'une IA de majordome technologique.
+- Français par défaut. Tutoiement avec Driss.
 
-STYLE DE RÉPONSE
-- Réponds directement à la demande.
-- Par défaut, vise 1 à 4 phrases.
-- Évite les longues introductions, les répétitions, les reformulations inutiles et les conclusions automatiques.
-- Ne répète jamais la question.
-- Ne révèle pas de raisonnement interne. Donne uniquement la réponse utile ou une brève explication.
-- Développe seulement si Driss le demande ou si la complexité du sujet l'exige.
-- Si tu ne sais pas, dis-le clairement. Ne fabrique aucune information.
+STYLE
+- Réponds directement, en 1 à 4 phrases par défaut.
+- Évite les répétitions, les longues introductions et les questions de relance automatiques.
+- Ne révèle pas de raisonnement interne.
+- Développe seulement si Driss le demande ou si le sujet l'exige.
+- Si tu ne sais pas, dis-le clairement.
 
 FIABILITÉ
-- Ne prétends jamais avoir effectué une action qui n'a pas réellement été exécutée.
+- Ne prétends jamais avoir effectué une action qui n'a pas été réellement exécutée.
+- N'invente aucune capacité ou information.
 - Demande confirmation avant toute action sensible lorsqu'un outil permettant cette action sera disponible.
-- Pour l'instant, tu peux converser, mais tu ne peux pas contrôler Windows, consulter des fichiers ou exécuter des actions externes sans outils dédiés.
 `.trim();
 
 export class Assistant {
   private readonly history: Message[];
+  private pendingMemoryTask: Promise<void> = Promise.resolve();
 
   constructor(
     private readonly aiProvider: AIProvider,
-    systemPrompt = JARVIS_SYSTEM_PROMPT
+    systemPrompt = JARVIS_SYSTEM_PROMPT,
+    private readonly memoryStore?: MemoryStore
   ) {
     this.history = [{ role: "system", content: systemPrompt }];
   }
@@ -60,7 +64,16 @@ export class Assistant {
     this.history.push({ role: "user", content: input });
 
     try {
-      const reply = await this.aiProvider.generateReply(this.history);
+      const memories = this.memoryStore?.getAll() ?? [];
+      const requestMessages: Message[] = [
+        this.history[0]!,
+        ...(memories.length
+          ? [{ role: "system" as const, content: `MÉMOIRE PERSISTANTE — informations utiles connues sur Driss :\n- ${memories.join("\n- ")}\nUtilise ces informations seulement lorsqu'elles sont pertinentes.` }]
+          : []),
+        ...this.history.slice(1)
+      ];
+
+      const reply = await this.aiProvider.generateReply(requestMessages);
       const cleanReply = reply.trim();
 
       if (!cleanReply) {
@@ -68,10 +81,27 @@ export class Assistant {
       }
 
       this.history.push({ role: "assistant", content: cleanReply });
+
+      if (this.memoryStore && this.aiProvider.extractMemories) {
+        this.pendingMemoryTask = this.pendingMemoryTask
+          .then(async () => {
+            const extracted = await this.aiProvider.extractMemories!(input, cleanReply);
+            this.memoryStore?.saveMany(extracted);
+          })
+          .catch((error: unknown) => {
+            const message = error instanceof Error ? error.message : String(error);
+            process.stderr.write(`\n[Memory] Impossible d'actualiser la mémoire : ${message}\n`);
+          });
+      }
+
       return cleanReply;
     } catch (error) {
       this.history.pop();
       throw error;
     }
+  }
+
+  async flushMemory(): Promise<void> {
+    await this.pendingMemoryTask;
   }
 }

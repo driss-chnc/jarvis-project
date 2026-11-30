@@ -8,6 +8,7 @@
   },
   "dependencies": {
     "@jarvis/ai": "0.1.0",
-    "@jarvis/core": "0.1.0"
+    "@jarvis/core": "0.1.0",
+    "@jarvis/memory": "0.1.0"
   }
 }
