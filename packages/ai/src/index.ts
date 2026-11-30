@@ -37,3 +37,56 @@ export class OpenAIProvider implements AIProvider {
     return reply;
   }
 }
+
+export interface OllamaProviderOptions {
+  baseUrl?: string;
+  model?: string;
+}
+
+interface OllamaChatResponse {
+  message?: {
+    content?: string;
+  };
+  error?: string;
+}
+
+export class OllamaProvider implements AIProvider {
+  private readonly baseUrl: string;
+  private readonly model: string;
+
+  constructor(options: OllamaProviderOptions = {}) {
+    this.baseUrl = (options.baseUrl ?? "http://localhost:11434").replace(/\/$/, "");
+    this.model = options.model ?? "qwen3.5:9b";
+  }
+
+  async generateReply(messages: Message[]): Promise<string> {
+    const response = await fetch(`${this.baseUrl}/api/chat`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        model: this.model,
+        messages,
+        stream: false,
+        think: false,
+        options: {
+          temperature: 0.6,
+          num_predict: 300
+        }
+      })
+    });
+
+    const data = (await response.json()) as OllamaChatResponse;
+
+    if (!response.ok) {
+      throw new Error(data.error ?? `Ollama a répondu avec le statut HTTP ${response.status}.`);
+    }
+
+    const reply = data.message?.content?.trim();
+
+    if (!reply) {
+      throw new Error("Ollama n'a retourné aucun texte.");
+    }
+
+    return reply;
+  }
+}
