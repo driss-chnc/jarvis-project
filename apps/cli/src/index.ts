@@ -40,17 +40,54 @@ const assistant = new Assistant(provider, undefined, memoryStore);
 console.log("\nJARVIS — À votre service, Driss.");
 console.log(`Moteur : ${providerName} / ${modelName}`);
 console.log(`Mémoire persistante : active (${memoryStore.getAll().length} souvenirs)`);
-console.log("Écris un message. Tape /exit pour quitter.\n");
+console.log("Commandes : /memory, /forget <mot>, /memory-clear CONFIRMER, /exit\n");
 
 try {
   while (true) {
     const input = (await terminal.question("Driss > ")).trim();
-    if (input.toLowerCase() === "/exit") {
+    const lowerInput = input.toLocaleLowerCase("fr");
+
+    if (lowerInput === "/exit") {
       await assistant.flushMemory();
       console.log("\nJARVIS > À votre service.");
       break;
     }
+
+    if (lowerInput === "/memory") {
+      await assistant.flushMemory();
+      const memories = memoryStore.getAll();
+      if (memories.length === 0) {
+        console.log("\nJARVIS > Aucune information mémorisée pour le moment.\n");
+      } else {
+        console.log("\nJARVIS > Voici les informations que j'ai mémorisées :");
+        memories.forEach((memory, index) => console.log(`  ${index + 1}. ${memory}`));
+        console.log("");
+      }
+      continue;
+    }
+
+    if (lowerInput.startsWith("/forget ")) {
+      await assistant.flushMemory();
+      const query = input.slice("/forget ".length).trim();
+      const deleted = memoryStore.deleteMatching(query);
+      console.log(`\nJARVIS > ${deleted} souvenir(s) supprimé(s).\n`);
+      continue;
+    }
+
+    if (lowerInput === "/memory-clear") {
+      console.log("\nJARVIS > Pour confirmer la suppression de toute ma mémoire, tape /memory-clear CONFIRMER.\n");
+      continue;
+    }
+
+    if (lowerInput === "/memory-clear confirmer") {
+      await assistant.flushMemory();
+      const deleted = memoryStore.clear();
+      console.log(`\nJARVIS > Mémoire effacée : ${deleted} souvenir(s) supprimé(s).\n`);
+      continue;
+    }
+
     if (!input) continue;
+
     try {
       const reply = await assistant.replyTo(input);
       console.log(`\nJARVIS > ${reply}\n`);

@@ -13,6 +13,8 @@ export interface AIProvider {
 export interface MemoryStore {
   getAll(): string[];
   saveMany(memories: string[]): void;
+  deleteMatching(query: string): number;
+  clear(): number;
 }
 
 export const JARVIS_SYSTEM_PROMPT = `
@@ -42,6 +44,22 @@ FIABILITÉ
 - Demande confirmation avant toute action sensible lorsqu'un outil permettant cette action sera disponible.
 `.trim();
 
+function isMemoryCandidate(input: string): boolean {
+  const text = input.trim().toLocaleLowerCase("fr");
+  if (text.length < 18 || text.length > 1200) return false;
+
+  const durableSignals = [
+    /\bje (?:suis|m'appelle|vis|travaille|étudie|développe|construis)\b/,
+    /\bje (?:préfère|aime|n'aime pas|déteste|souhaite|veux|compte)\b/,
+    /\bmon (?:objectif|projet|métier|activité|préférence|ambition)\b/,
+    /\bma (?:préférence|formation|carrière|routine|ambition)\b/,
+    /\bà l'avenir\b/,
+    /\bje cherche à\b/
+  ];
+
+  return durableSignals.some((pattern) => pattern.test(text));
+}
+
 export class Assistant {
   private readonly history: Message[];
   private pendingMemoryTask: Promise<void> = Promise.resolve();
@@ -56,10 +74,7 @@ export class Assistant {
 
   async replyTo(userInput: string): Promise<string> {
     const input = userInput.trim();
-
-    if (!input) {
-      throw new Error("Le message ne peut pas être vide.");
-    }
+    if (!input) throw new Error("Le message ne peut pas être vide.");
 
     this.history.push({ role: "user", content: input });
 
@@ -68,21 +83,27 @@ export class Assistant {
       const requestMessages: Message[] = [
         this.history[0]!,
         ...(memories.length
-          ? [{ role: "system" as const, content: `MÉMOIRE PERSISTANTE — informations utiles connues sur Driss :\n- ${memories.join("\n- ")}\nUtilise ces informations seulement lorsqu'elles sont pertinentes.` }]
+          ? [{
+              role: "system" as const,
+              content: `MÉMOIRE PERSISTANTE — informations utiles connues sur Driss :\n- ${memories.join("\n- ")}\nUtilise ces informations seulement lorsqu'elles sont pertinentes. Si une information semble dépassée, demande confirmation plutôt que de la considérer comme certaine.`
+            }]
           : []),
         ...this.history.slice(1)
       ];
 
       const reply = await this.aiProvider.generateReply(requestMessages);
       const cleanReply = reply.trim();
-
-      if (!cleanReply) {
-        throw new Error("Le fournisseur IA a retourné une réponse vide.");
-      }
+      if (!cleanReply) throw new Error("Le fournisseur IA a retourné une réponse vide.");
 
       this.history.push({ role: "assistant", content: cleanReply });
 
-      if (this.memoryStore && this.aiProvider.extractMemories) {
+      // N'appelle l'extracteur que lorsque le message contient un signal de fait durable.
+      // Cela évite une deuxième requête IA après chaque bonjour ou question ordinaire.
+      if (
+        this.memoryStore &&
+        this.aiProvider.extractMemories &&
+        isMemoryCandidate(input)
+      ) {
         this.pendingMemoryTask = this.pendingMemoryTask
           .then(async () => {
             const extracted = await this.aiProvider.extractMemories!(input, cleanReply);

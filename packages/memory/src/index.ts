@@ -24,13 +24,33 @@ export class SQLiteMemoryStore implements MemoryStore {
   }
 
   saveMany(memories: string[]): void {
-    const insert = this.database.prepare(
-      "INSERT OR IGNORE INTO memories (content) VALUES (?)"
-    );
+    const insert = this.database.prepare(`
+      INSERT INTO memories (content)
+      SELECT ?
+      WHERE NOT EXISTS (
+        SELECT 1 FROM memories WHERE lower(content) = lower(?)
+      )
+    `);
     const save = this.database.transaction((items: string[]) => {
-      for (const item of items) insert.run(item);
+      for (const raw of items) {
+        const content = raw.trim();
+        if (content.length > 0 && content.length <= 240) insert.run(content, content);
+      }
     });
     save(memories);
+  }
+
+  deleteMatching(query: string): number {
+    const term = query.trim().toLocaleLowerCase("fr");
+    if (!term) return 0;
+    const result = this.database
+      .prepare("DELETE FROM memories WHERE lower(content) LIKE ?")
+      .run(`%${term.replace(/[%_]/g, "\\$&")}%`);
+    return result.changes;
+  }
+
+  clear(): number {
+    return this.database.prepare("DELETE FROM memories").run().changes;
   }
 
   close(): void {
