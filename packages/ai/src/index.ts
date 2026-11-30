@@ -16,7 +16,7 @@ export class OpenAIProvider implements AIProvider {
     }
 
     this.client = new OpenAI({ apiKey: options.apiKey });
-    this.model = options.model ?? "gpt-6.2-luna";
+    this.model = options.model ?? "gpt-6.2-sol";
   }
 
   async generateReply(messages: Message[]): Promise<string> {

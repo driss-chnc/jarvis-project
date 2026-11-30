@@ -3,16 +3,15 @@
   "version": "0.1.0",
   "private": true,
   "description": "Assistant personnel intelligent pour Windows",
-  "workspaces": [
-    "apps/*",
-    "packages/*"
-  ],
+  "workspaces": ["apps/*", "packages/*"],
   "scripts": {
+    "dev": "tsx apps/cli/src/index.ts",
     "typecheck": "npm run typecheck --workspaces --if-present"
   },
   "devDependencies": {
     "@types/node": "^22.15.30",
     "tsx": "^4.19.4",
-    "typescript": "^5.8.3"
+    "typescript": "^5.8.3",
+    "dotenv": "^16.5.0"
   }
 }

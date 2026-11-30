@@ -1,0 +1,13 @@
+{
+  "name": "@jarvis/cli",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "dependencies": {
+    "@jarvis/ai": "0.1.0",
+    "@jarvis/core": "0.1.0"
+  }
+}
