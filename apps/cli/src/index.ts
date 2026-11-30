@@ -60,7 +60,9 @@ try {
         console.log("\nJARVIS > Aucune information mémorisée pour le moment.\n");
       } else {
         console.log("\nJARVIS > Voici les informations que j'ai mémorisées :");
-        memories.forEach((memory, index) => console.log(`  ${index + 1}. ${memory}`));
+        memories.forEach((memory, index) =>
+          console.log(`  ${index + 1}. [${memory.category}] ${memory.content}`)
+        );
         console.log("");
       }
       continue;

@@ -1,18 +1,26 @@
 export type MessageRole = "system" | "user" | "assistant";
+export type MemoryCategory = "identity" | "preference" | "project" | "goal" | "habit" | "general";
 
 export interface Message {
   role: MessageRole;
   content: string;
 }
 
+export interface MemoryItem {
+  category: MemoryCategory;
+  key: string;
+  content: string;
+}
+
 export interface AIProvider {
   generateReply(messages: Message[]): Promise<string>;
-  extractMemories?(userMessage: string, assistantReply: string): Promise<string[]>;
+  extractMemories?(userMessage: string, assistantReply: string): Promise<MemoryItem[]>;
 }
 
 export interface MemoryStore {
-  getAll(): string[];
-  saveMany(memories: string[]): void;
+  getAll(): MemoryItem[];
+  getRelevant(query: string): MemoryItem[];
+  saveMany(memories: MemoryItem[]): void;
   deleteMatching(query: string): number;
   clear(): number;
 }
@@ -79,13 +87,13 @@ export class Assistant {
     this.history.push({ role: "user", content: input });
 
     try {
-      const memories = this.memoryStore?.getAll() ?? [];
+      const memories = this.memoryStore?.getRelevant(input) ?? [];
       const requestMessages: Message[] = [
         this.history[0]!,
         ...(memories.length
           ? [{
               role: "system" as const,
-              content: `MÉMOIRE PERSISTANTE — informations utiles connues sur Driss :\n- ${memories.join("\n- ")}\nUtilise ces informations seulement lorsqu'elles sont pertinentes. Si une information semble dépassée, demande confirmation plutôt que de la considérer comme certaine.`
+              content: `MÉMOIRE PERSISTANTE — souvenirs pertinents sur Driss :\n${memories.map((item) => `- [${item.category}] ${item.content}`).join("\n")}\nUtilise ces informations seulement lorsqu'elles sont pertinentes. Si une information semble dépassée, demande confirmation plutôt que de la considérer comme certaine.`
             }]
           : []),
         ...this.history.slice(1)
@@ -97,13 +105,8 @@ export class Assistant {
 
       this.history.push({ role: "assistant", content: cleanReply });
 
-      // N'appelle l'extracteur que lorsque le message contient un signal de fait durable.
-      // Cela évite une deuxième requête IA après chaque bonjour ou question ordinaire.
-      if (
-        this.memoryStore &&
-        this.aiProvider.extractMemories &&
-        isMemoryCandidate(input)
-      ) {
+      // L'extraction est réservée aux messages qui ressemblent à des faits durables.
+      if (this.memoryStore && this.aiProvider.extractMemories && isMemoryCandidate(input)) {
         this.pendingMemoryTask = this.pendingMemoryTask
           .then(async () => {
             const extracted = await this.aiProvider.extractMemories!(input, cleanReply);

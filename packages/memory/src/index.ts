@@ -1,5 +1,20 @@
 import Database from "better-sqlite3";
-import type { MemoryStore } from "@jarvis/core";
+import type { MemoryItem, MemoryStore } from "@jarvis/core";
+
+const STOP_WORDS = new Set([
+  "avec", "dans", "pour", "mais", "donc", "alors", "quoi", "comment",
+  "quel", "quelle", "quels", "quelles", "est", "suis", "sont", "être",
+  "avoir", "faire", "cela", "ceci", "cette", "mon", "ma", "mes", "ton",
+  "ta", "tes", "les", "des", "une", "uns", "sur", "par", "qui", "que",
+  "quoi", "aux", "leur", "leurs", "plus", "moins", "très", "bien"
+]);
+
+function tokenize(value: string): string[] {
+  return value
+    .toLocaleLowerCase("fr")
+    .match(/[a-zà-ÿ0-9]+/gi)
+    ?.filter((word) => word.length > 2 && !STOP_WORDS.has(word)) ?? [];
+}
 
 export class SQLiteMemoryStore implements MemoryStore {
   private readonly database: Database.Database;
@@ -12,45 +27,87 @@ export class SQLiteMemoryStore implements MemoryStore {
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         content TEXT NOT NULL UNIQUE,
         created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-      )
+      );
+
+      CREATE TABLE IF NOT EXISTS memory_entries (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        category TEXT NOT NULL,
+        memory_key TEXT NOT NULL,
+        content TEXT NOT NULL,
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        UNIQUE(category, memory_key)
+      );
+
+      INSERT OR IGNORE INTO memory_entries (category, memory_key, content)
+      SELECT 'general', 'legacy-' || id, content
+      FROM memories;
     `);
   }
 
-  getAll(): string[] {
-    const rows = this.database
-      .prepare("SELECT content FROM memories ORDER BY created_at DESC LIMIT 40")
-      .all() as Array<{ content: string }>;
-    return rows.map((row) => row.content);
+  getAll(): MemoryItem[] {
+    return this.database
+      .prepare(`
+        SELECT category, memory_key AS key, content
+        FROM memory_entries
+        ORDER BY updated_at DESC
+        LIMIT 100
+      `)
+      .all() as MemoryItem[];
   }
 
-  saveMany(memories: string[]): void {
-    const insert = this.database.prepare(`
-      INSERT INTO memories (content)
-      SELECT ?
-      WHERE NOT EXISTS (
-        SELECT 1 FROM memories WHERE lower(content) = lower(?)
-      )
+  getRelevant(query: string): MemoryItem[] {
+    const memories = this.getAll();
+    const queryWords = [...new Set(tokenize(query))];
+    if (queryWords.length === 0) return memories.slice(0, 5);
+
+    return memories
+      .map((memory) => {
+        const searchable = new Set(tokenize(
+          `${memory.category} ${memory.key.replace(/[-_]/g, " ")} ${memory.content}`
+        ));
+        const score = queryWords.reduce(
+          (total, word) => total + (searchable.has(word) ? 1 : 0),
+          0
+        );
+        return { memory, score };
+      })
+      .filter((entry) => entry.score > 0)
+      .sort((a, b) => b.score - a.score)
+      .slice(0, 8)
+      .map((entry) => entry.memory);
+  }
+
+  saveMany(memories: MemoryItem[]): void {
+    const upsert = this.database.prepare(`
+      INSERT INTO memory_entries (category, memory_key, content)
+      VALUES (?, ?, ?)
+      ON CONFLICT(category, memory_key)
+      DO UPDATE SET content = excluded.content, updated_at = CURRENT_TIMESTAMP
     `);
-    const save = this.database.transaction((items: string[]) => {
-      for (const raw of items) {
-        const content = raw.trim();
-        if (content.length > 0 && content.length <= 240) insert.run(content, content);
+
+    const save = this.database.transaction((items: MemoryItem[]) => {
+      for (const item of items) {
+        const category = item.category;
+        const key = item.key.trim().toLocaleLowerCase("fr").replace(/[^a-z0-9_-]+/g, "-");
+        const content = item.content.trim();
+        if (!key || !content || content.length > 240) continue;
+        upsert.run(category, key, content);
       }
     });
     save(memories);
   }
 
   deleteMatching(query: string): number {
-    const term = query.trim().toLocaleLowerCase("fr");
+    const term = query.trim();
     if (!term) return 0;
-    const result = this.database
-      .prepare("DELETE FROM memories WHERE lower(content) LIKE ?")
-      .run(`%${term.replace(/[%_]/g, "\\$&")}%`);
-    return result.changes;
+    return this.database
+      .prepare("DELETE FROM memory_entries WHERE instr(lower(content), lower(?)) > 0 OR instr(lower(category), lower(?)) > 0")
+      .run(term, term).changes;
   }
 
   clear(): number {
-    return this.database.prepare("DELETE FROM memories").run().changes;
+    return this.database.prepare("DELETE FROM memory_entries").run().changes;
   }
 
   close(): void {
